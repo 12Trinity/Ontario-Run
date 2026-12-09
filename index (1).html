@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spirit of York: The Ontario Run</title>
+<meta name="claude:search" content="A retro, DOS-style text trucking game in the browser. Players type commands like TURN ON TRUCK to drive a truck around southern Ontario highways, collecting grain, spring water and random wildcard supplies, buying diesel, sleeping and dealing with weather, road closures and hitchhikers. A schematic map tracks the truck and a shared high-score leaderboard ranks the fastest, most efficient runs. Similar to classic 1990s educational road-trip games.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a 1991 school-lab trucking game, dressed in Spirit of York colours
+   IDEA: a DOS terminal bolted to a dispatch map
+   PICTURE: schematic Ontario highway map with a blinking truck
+   COLOUR and TYPE: SoY navy ground, light grey phosphor, copper accent; VT323 pixel type
+   LAYOUT: map + gauges left, terminal right; stacked on phones */
+:root{color-scheme:dark;--bg:#252F42;--deep:#1a2131;--panel:#1e2636;--ink:#C8C7C7;--hi:#f2ece6;--cu:#BE835C;--cu2:#d9a27c;--dim:#7f8696;--bad:#e5806f;--land:#2d384d;--water:#18202e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:22px/1.15 VT323,ui-monospace,Menlo,Consolas,monospace;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{padding:14px max(3vw,12px) 6px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;border-bottom:2px solid var(--cu)}
+.top h1{margin:0;font-size:38px;line-height:1.05;color:var(--hi);font-weight:400}
+.top h1 b{color:var(--cu);font-weight:400}
+.top p{margin:0;color:var(--dim);font-size:20px}
+</style>
+<header class="top">
+  <h1><b>Spirit of York</b> · The Ontario Run</h1>
+  <p>Grain, water and two wildcards. Bring them all back to the distillery. The fastest, cheapest, safest run wins.</p>
+</header>
+
+<style>
+.wrap{display:grid;gap:12px;padding:12px max(3vw,12px) 18px;max-width:1240px;margin:0 auto}
+@media(min-width:880px){.wrap{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:start}}
+.mapbox{background:var(--water);border:2px solid var(--cu);position:relative}
+.mapbox svg{display:block;width:100%;height:auto}
+.mapbox text{font-family:VT323,monospace}
+.blink{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:.25}}
+.hud{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;background:var(--panel);border:2px solid var(--land);padding:10px 12px;margin-top:10px}
+.hud .k{color:var(--dim);font-size:18px}
+.hud .v{color:var(--hi);white-space:nowrap}
+.bar{height:12px;background:var(--deep);border:1px solid var(--dim);margin-top:3px}
+.bar i{display:block;height:100%;background:var(--cu);transition:width .2s}
+.bar.low i{background:var(--bad)}
+.cargo{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--dim);padding:0 8px;color:var(--dim);white-space:nowrap}
+.chip.got{border-color:var(--cu);color:var(--hi);background:#3a3433}
+</style>
+<main class="wrap">
+<section>
+  <div class="mapbox"><svg id="map" viewBox="0 0 400 300" role="img" aria-label="Map of southern Ontario highways from Brant County to Springwater Township"></svg></div>
+  <div class="hud" id="hud"></div>
+</section>
+
+<style>
+.term{background:var(--deep);border:2px solid var(--cu);display:flex;flex-direction:column}
+#out{height:clamp(260px,46vh,520px);overflow-y:auto;padding:10px 12px;white-space:pre-wrap;word-wrap:break-word}
+#out div{min-height:1em}
+#out .me{color:var(--cu2)}#out .hi{color:var(--hi)}#out .dim{color:var(--dim)}#out .bad{color:var(--bad)}#out .cu{color:var(--cu)}
+form{display:flex;border-top:2px solid var(--cu)}
+form span{padding:8px 0 8px 12px;color:var(--cu)}
+#cmd{flex:1;background:transparent;border:0;color:var(--hi);font:inherit;font-size:24px;padding:8px 10px;outline:none;text-transform:uppercase}
+#cmd:focus-visible{background:#20293b}
+.btns{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-top:1px solid var(--land);background:var(--panel)}
+.btns button{font:inherit;font-size:20px;min-height:44px;padding:4px 12px;background:var(--bg);color:var(--hi);border:1px solid var(--cu);cursor:pointer;text-transform:uppercase}
+.btns button:hover{background:var(--cu);color:var(--deep)}
+.btns button:focus-visible{outline:2px solid var(--hi);outline-offset:2px}
+.btns button.go{border-color:var(--hi)}
+.foot{color:var(--dim);font-size:18px;padding:0 max(3vw,12px) 20px;max-width:1240px;margin:0 auto}
+</style>
+<section class="term">
+  <div id="out" aria-live="polite"></div>
+  <form id="f" autocomplete="off"><span>&gt;</span><input id="cmd" aria-label="Type a command" placeholder="TYPE A COMMAND" autocapitalize="characters" spellcheck="false"></form>
+  <div class="btns" id="btns"></div>
+</section>
+</main>
+<p class="foot">Distances and drive times are approximate, and so are the weather and the hitchhikers. High scores go on a shared leaderboard, one best run per set of initials.</p>
+
+<script>
+// ===== PASTE YOUR GOOGLE APPS SCRIPT WEB APP URL BETWEEN THE QUOTES (ends in /exec) =====
+const LEADERBOARD_URL='https://script.google.com/macros/s/AKfycbzjUcTdIsuZfOhsXzrLY7a1rUzAB9k8Krl3onMmaKWxwfm4fsYylK3ndgC4GpF86dGM/exec';
+// ==========================================================================================
+{
+const $=id=>document.getElementById(id);
+const NODES={
+ distillery:{n:'Spirit of York Distillery',s:'Distillery',x:262,y:238,r:'gta',gas:1.69,motel:0,lx:8,ly:4,a:'start'},
+ northyork:{n:'North York (401 & 400)',s:'North York',x:236,y:203,r:'gta',gas:0,motel:0,lx:8,ly:4,a:'start'},
+ mississauga:{n:'Mississauga',s:'Mississauga',x:190,y:220,r:'gta',gas:1.65,motel:99,lx:-2,ly:14,a:'middle'},
+ milton:{n:'Milton',s:'Milton',x:146,y:206,r:'golden',gas:1.63,motel:95,lx:0,ly:-8,a:'middle'},
+ cambridge:{n:'Cambridge (ONroute)',s:'Cambridge',x:94,y:202,r:'golden',gas:1.61,motel:89,lx:2,ly:-8,a:'middle'},
+ kitchener:{n:'Kitchener',s:'Kitchener',x:56,y:180,r:'golden',gas:1.62,motel:92,lx:0,ly:-8,a:'middle'},
+ hamilton:{n:'Hamilton',s:'Hamilton',x:156,y:258,r:'golden',gas:1.64,motel:99,lx:0,ly:15,a:'middle'},
+ brant:{n:'Brant County',s:'Brant',x:80,y:252,r:'golden',gas:1.59,motel:85,lx:0,ly:15,a:'middle'},
+ vaughan:{n:'Vaughan',s:'Vaughan',x:224,y:180,r:'gta',gas:1.66,motel:105,lx:8,ly:4,a:'start'},
+ king:{n:'King City (ONroute)',s:'King City',x:221,y:154,r:'snow',gas:1.71,motel:0,lx:8,ly:4,a:'start'},
+ bradford:{n:'Bradford',s:'Bradford',x:222,y:126,r:'snow',gas:1.64,motel:89,lx:-8,ly:4,a:'end'},
+ barrie:{n:'Barrie',s:'Barrie',x:212,y:82,r:'snow',gas:1.62,motel:99,lx:-8,ly:4,a:'end'},
+ orillia:{n:'Orillia',s:'Orillia',x:256,y:46,r:'snow',gas:1.63,motel:95,lx:8,ly:4,a:'start'},
+ springwater:{n:'Springwater Township',s:'Springwater',x:182,y:48,r:'snow',gas:0,motel:0,lx:0,ly:-9,a:'middle'}
+};
+const EDGES=[
+ ['distillery','northyork',20,['DVP N / 401 W','401 E / DVP S'],70,1],
+ ['distillery','mississauga',30,['Gardiner W / 427 N','427 S / Gardiner E'],80,1],
+ ['distillery','hamilton',68,['Gardiner W / QEW','QEW / Gardiner E'],90,1],
+ ['northyork','mississauga',22,['401 W','401 E'],90,1],
+ ['northyork','vaughan',12,['400 N','400 S'],90,1],
+ ['mississauga','milton',25,['401 W','401 E'],100,1],
+ ['mississauga','hamilton',50,['403 W','403 E'],100,0],
+ ['milton','cambridge',38,['401 W','401 E'],100,0],
+ ['milton','vaughan',48,['407 ETR E','407 ETR W'],110,0,38],
+ ['cambridge','kitchener',15,['Hwy 8 W','Hwy 8 E'],80,0],
+ ['cambridge','brant',32,['Hwy 24 S','Hwy 24 N'],80,0],
+ ['hamilton','brant',40,['403 W','403 E'],100,0],
+ ['vaughan','king',18,['400 N','400 S'],100,0],
+ ['king','bradford',22,['400 N','400 S'],100,0],
+ ['bradford','barrie',38,['400 N','400 S'],100,0],
+ ['barrie','springwater',15,['400 N','400 S'],90,0],
+ ['barrie','orillia',35,['Hwy 11 N','Hwy 11 S'],90,0],
+ ['orillia','springwater',40,['County Rd 22 W','County Rd 22 E'],70,0]
+].map(([a,b,km,rd,spd,rush,toll])=>({a,b,km,rd,spd,rush,toll:toll||0}));
+const CLOSABLE=[0,2,3,5,6,7,11,15];
+const SHIELDS=[[3,'401'],[4,'400'],[11,'403'],[8,'407'],[16,'11'],[2,'QEW'],[14,'400']];
+const WX={clear:{t:'Clear',m:1,f:1},rain:{t:'Rain',m:.85,f:1.05},fog:{t:'Fog',m:.75,f:1},snow:{t:'Snow',m:.65,f:1.15},squall:{t:'Snow squalls',m:.45,f:1.2}};
+const WXTAB={gta:[['clear',.5],['rain',.2],['fog',.1],['snow',.2]],golden:[['clear',.45],['rain',.2],['fog',.1],['snow',.25]],snow:[['clear',.3],['snow',.4],['squall',.2],['fog',.1]]};
+const REGN={gta:'Toronto & the GTA',golden:'Hamilton, Brant & Waterloo',snow:'Simcoe County snowbelt'};
+const WILD=['Glass bottles','Corks & closures','Copper still gasket','Shipping cases'];
+const WILDCITY=['mississauga','milton','cambridge','kitchener','hamilton','vaughan','king','bradford','barrie','orillia'];
+const GOOD=[
+ ['a retired long-hauler. His road stories keep you wide awake.',s=>{s.alert=Math.min(100,s.alert+30)}],
+ ['a farmhand who insists on chipping in $40 for diesel.',s=>{s.cash+=40}],
+ ['a local who knows a back road. It saves you some distance.',s=>{s.kmDone+=Math.round((s.edge.km-s.kmDone)*.3)}]];
+const BAD=[
+ ['a guy who talks you into a detour to his cousin\'s place. That cost you 45 minutes.',s=>{s.t+=45}],
+ ['someone who eats your lunch and helps himself to $60 from the cup holder.',s=>{s.cash-=60}],
+ ['the most boring person in Ontario. You start nodding off.',s=>{s.alert=Math.max(5,s.alert-25)}]];
+const SIGNS=['ANYWHERE NORTH','BARRIE OR BUST','NEED A RIDE','HOME FOR XMAS','WILL TALK ABOUT HOCKEY'];
+const KEY='soy-ontario-run-v1';
+const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const wpick=t=>{let r=Math.random();for(const [k,p] of t){if((r-=p)<0)return k}return t[0][0]};
+const clock=t=>{const d=Math.floor(t/1440)%7,m=t%1440;let h=Math.floor(m/60);const mm=Math.floor(m%60),ap=h<12?'AM':'PM';h=h%12||12;return DAYS[d]+' '+h+':'+String(mm).padStart(2,'0')+' '+ap};
+const dur=m=>{m=Math.round(m);const h=Math.floor(m/60);return h?h+'h '+(m%60)+'m':m+'m'};
+const money=v=>(v<0?'-$':'$')+Math.abs(v).toFixed(2);
+const nm=k=>NODES[k].n;
+const eReg=e=>{const r=[NODES[e.a].r,NODES[e.b].r];return r.includes('snow')?'snow':r.includes('golden')?'golden':'gta'};
+const rdBase=e=>e.rd[0].replace(/ [NSEW]$/,'').replace(/ [NSEW] \//,' /');
+let S=null,mode='title',busy=false;
+
+const out=$('out');
+function print(txt,cls){for(const line of String(txt).split('\n')){const d=document.createElement('div');d.textContent=line;if(cls)d.className=cls;out.appendChild(d)}while(out.children.length>400)out.firstChild.remove();out.scrollTop=out.scrollHeight}
+
+function exits(n){return EDGES.map((e,i)=>({e,i})).filter(o=>o.e.a===n||o.e.b===n).map(o=>({i:o.i,e:o.e,to:o.e.a===n?o.e.b:o.e.a,rd:o.e.a===n?o.e.rd[0]:o.e.rd[1]}))}
+function pickups(n){if(!S)return[];const p=[];if(n==='brant'&&!S.got.grain)p.push(['grain','rye grain',90]);if(n==='springwater'&&!S.got.water)p.push(['water','spring water',60]);if(n===S.labelsAt&&!S.got.labels)p.push(['labels','bottle labels',30]);if(n===S.wild.at&&!S.got.wild)p.push(['wild',S.wild.item.toLowerCase(),30]);return p}
+
+function updWx(quiet){const b=Math.floor(S.t/360);if(b===S.blk)return;S.blk=b;for(const r of ['gta','golden','snow'])S.wx[r]=wpick(WXTAB[r]);S.closed=Math.random()<.3?pick(CLOSABLE):-1;if(S.closed>=0){const e=EDGES[S.closed];S.why=eReg(e)==='snow'?'whiteout conditions':pick(['a multi-vehicle collision','a jackknifed tractor-trailer','emergency roadwork'])}if(!quiet)print('[RADIO] New traffic and weather report. Type RADIO.','dim')}
+
+function speed(e){let s=e.spd*WX[S.wx[eReg(e)]].m;const m=S.t%1440,d=Math.floor(S.t/1440)%7;if(e.rush&&d<5&&((m>=420&&m<570)||(m>=930&&m<1110)))s*=.45;if(m>=1320||m<300)s*=.9;return s}
+function rushNow(){const m=S.t%1440,d=Math.floor(S.t/1440)%7;return d<5&&((m>=420&&m<570)||(m>=930&&m<1110))}
+
+function newGame(){
+ const labelsAt=pick(WILDCITY);const wild={item:pick(WILD),at:pick(WILDCITY.filter(c=>c!==labelsAt))};
+ S={t:360,at:'distillery',edge:null,kmDone:0,fuel:70,alert:100,cash:600,engine:false,got:{grain:0,water:0,labels:0,wild:0},labelsAt,wild,litres:0,pen:[],hitches:0,pending:null,wx:{},blk:-1,closed:-1,why:'',warned:false,half:false,hitchKm:-1};
+ mode='play';updWx(true);out.textContent='';fetchTop();
+ print('DISPATCH  ·  '+clock(S.t),'cu');
+ print('Bring everything back to the distillery at 12 Trinity:');
+ const row=(a,b)=>'  [ ] '+(a+' ').padEnd(22,'.')+' '+b;print([row('Rye grain','Brant County'),row('Spring water','Springwater Township'),row('Bottle labels',nm(labelsAt)+'  (wildcard)'),row(wild.item,nm(wild.at)+'  (wildcard)')].join('\n'),'hi');
+ print('Tank: 70 L of 200 L.  Cash: $600.00.  Rested and ready.');
+ print('The truck won\'t drive itself. Type HELP if you\'re stuck.','dim');
+ print('');look();
+}
+
+function look(){
+ if(S.edge){print('You\'re on '+S.edge.rd+', '+Math.round(S.edge.km-S.kmDone)+' km from '+nm(S.edge.to)+'. Truck is '+(S.engine?'running.':'off.'));return}
+ const n=NODES[S.at];print(nm(S.at).toUpperCase()+'  ·  '+clock(S.t)+'  ·  '+WX[S.wx[n.r]].t,'hi');
+ const sv=[];if(n.gas)sv.push('Diesel $'+n.gas.toFixed(2)+'/L');if(n.motel)sv.push('Motel $'+n.motel);if(sv.length)print(sv.join('  ·  '));
+ for(const p of pickups(S.at))print('Pickup here: '+p[1]+'. Type LOAD.','cu');
+ if(S.at==='distillery'&&S.got.grain&&S.got.water&&S.got.labels&&S.got.wild)print('Everything\'s on board. Type UNLOAD to make some Spirit of York.','cu');
+ print('Roads out:');exits(S.at).forEach((o,k)=>print('  '+(k+1)+') '+o.rd+' to '+NODES[o.to].s+'  ('+o.e.km+' km'+(o.e.toll?', $'+o.e.toll+' toll':'')+')'+(o.i===S.closed?'  CLOSED':''),o.i===S.closed?'bad':''));
+}
+
+function status(){
+ print('STATUS  ·  '+clock(S.t),'cu');
+ print('Fuel '+Math.round(S.fuel)+' L  ·  Alertness '+Math.round(S.alert)+'%  ·  Cash '+money(S.cash)+'  ·  Engine '+(S.engine?'ON':'OFF'));
+ const g=S.got;print('['+(g.grain?'X':' ')+'] Rye grain (Brant County)\n['+(g.water?'X':' ')+'] Spring water (Springwater Township)\n['+(g.labels?'X':' ')+'] Bottle labels ('+nm(S.labelsAt)+')\n['+(g.wild?'X':' ')+'] '+S.wild.item+' ('+nm(S.wild.at)+')');
+ if(S.pen.length)print('Penalties so far: '+S.pen.map(p=>p[0]+' -'+p[1]).join(', '),'bad');
+}
+
+function radio(){
+ print('AM RADIO  ·  Traffic and weather  ·  '+clock(S.t),'cu');
+ for(const r of ['gta','golden','snow'])print('  '+REGN[r]+': '+WX[S.wx[r]].t);
+ if(S.closed>=0){const e=EDGES[S.closed];print('  OPP: '+rdBase(e)+' closed between '+NODES[e.a].s+' and '+NODES[e.b].s+' for '+S.why+', until about '+clock((S.blk+1)*360)+'.','bad')}else print('  No highway closures reported.');
+ print('  '+(rushNow()?'It\'s rush hour. GTA highways are crawling.':'GTA rush hour runs weekdays 7 to 9:30 AM and 3:30 to 6:30 PM.'));
+}
+
+function drive(o){
+ if(!S.engine){print('Nothing happens. The truck isn\'t running.');return}
+ if(o.i===S.closed){S.t+=10;print('An OPP cruiser is blocking the on-ramp. '+rdBase(o.e)+' is closed. Find another way or wait it out.','bad');return}
+ if(o.e.toll){S.cash-=o.e.toll;print('407 ETR toll: $'+o.e.toll+'.00. Pricey, but no rush hour.','dim')}
+ S.edge={i:o.i,from:S.at,to:o.to,km:o.e.km,rd:o.rd};S.kmDone=0;S.warned=S.alert<25;S.half=false;
+ S.hitchKm=(S.hitches<3&&Math.random()<.16)?Math.round(o.e.km*(.3+Math.random()*.4)):-1;
+ const e=o.e;print('Heading '+o.rd+' toward '+NODES[o.to].s+'. '+WX[S.wx[eReg(e)]].t+(e.rush&&rushNow()?', bumper to bumper':'')+'.');
+ run();
+}
+function run(){busy=true;btns();setTimeout(tick,60)}
+function tick(){
+ if(!S.edge){busy=false;btns();return}
+ const ed=EDGES[S.edge.i];updWx();
+ const step=Math.min(2,S.edge.km-S.kmDone),mins=step/speed(ed)*60,f=step*.38*WX[S.wx[eReg(ed)]].f;
+ S.t+=mins;S.fuel-=f;S.litres+=f;S.alert=Math.max(0,S.alert-9*mins/60);S.kmDone+=step;hud();map();
+ if(S.fuel<=0){S.fuel=0;S.litres+=0;return tow('Ran out of diesel',750,250,3,'The engine sputters and dies on the shoulder of '+S.edge.rd+'. Out of diesel. A tow truck hauls you to '+nm(S.edge.to)+' and leaves you 20 L.',false)}
+ if(S.alert<12&&Math.random()<(S.alert<=0?1:.07))return tow('Fell asleep at the wheel',1500,350,4,'Your eyes close... rumble strip... CRUNCH. The truck is in the ditch. Nobody\'s hurt. The tow to '+nm(S.edge.to)+' takes forever.',true);
+ if(S.hitchKm>0&&S.kmDone>=S.hitchKm){S.hitchKm=-1;S.hitches++;return ask('hitch')}
+ if(!S.warned&&S.alert<25){S.warned=true;return ask('drowsy')}
+ if(S.kmDone>=S.edge.km)return arrive();
+ if(!S.half&&S.kmDone>=S.edge.km/2){S.half=true;print('  ...'+Math.round(S.edge.km-S.kmDone)+' km to '+NODES[S.edge.to].s+'  ·  '+clock(S.t),'dim')}
+ setTimeout(tick,55);
+}
+function ask(k){busy=false;S.pending=k;
+ if(k==='hitch')print('A hitchhiker on the shoulder is holding a sign: "'+pick(SIGNS)+'". Pick them up? YES or NO','hi');
+ else print('Your eyelids are heavy and the lines are starting to blur. PULL OVER or KEEP DRIVING?','bad');
+ btns()}
+function hitch(yes){S.pending=null;
+ if(!yes){print('You drive on by.');return run()}
+ if(Math.random()<.5){const g=pick(GOOD);print('You picked up '+g[0],'cu');g[1](S)}
+ else{const b=pick(BAD);print('You picked up '+b[0]+'  -400 points','bad');b[1](S);S.pen.push(['Bad hitchhiker',400])}
+ hud();run()}
+function tow(reason,pts,cost,h,msg,crash){
+ S.pen.push([reason,pts]);S.cash-=cost;S.t+=h*60;S.at=S.edge.to;S.edge=null;S.engine=false;S.pending=null;
+ if(crash)S.alert=Math.max(S.alert,45);else S.fuel=20;
+ busy=false;print(msg,'bad');print(reason+': -'+pts+' points, '+money(cost)+' for the tow, '+h+' hours lost.','bad');updWx();hud();map();look();btns()}
+function arrive(){S.at=S.edge.to;S.edge=null;busy=false;print('Arrived: '+nm(S.at)+'  ·  '+clock(S.t),'cu');look();hud();map();btns()}
+
+function nap(h){h=Math.max(1,Math.min(10,h||3));S.pending=null;S.engine=false;S.t+=h*60;S.alert=Math.min(85,S.alert+15*h);
+ print('You pull over'+(S.edge?' onto the shoulder':'')+' and sleep in the cab for '+h+' hour'+(h>1?'s':'')+'. Alertness '+Math.round(S.alert)+'%. (Cab naps top out at 85%. A motel gets you to 100%.)');
+ updWx();if(S.edge)print('Turn on the truck and CONTINUE when you\'re ready.','dim');hud();map()}
+function motel(){const n=NODES[S.at];if(S.edge||!n.motel){print('No motel here. You could PULL OVER and sleep in the cab.');return}
+ if(S.engine){print('The clerk won\'t check you in with your rig idling in the fire lane. Turn off the truck.');return}
+ if(S.cash<n.motel){print('You can\'t afford a room.');return}
+ S.cash-=n.motel;S.t+=480;S.alert=100;print('8 hours at the motel. '+money(n.motel)+'. Alertness 100%. It\'s now '+clock(S.t)+'.');updWx();hud()}
+function fill(arg){const n=NODES[S.at];if(S.edge||!n.gas){print('No diesel here.');return}
+ if(S.engine){print('The attendant bangs on the window and yells at you to shut the engine off.');return}
+ let want=Math.floor(200-S.fuel);const q=parseInt(arg);if(q>0)want=Math.min(want,q);want=Math.min(want,Math.floor(S.cash/n.gas));
+ if(want<=0){print(S.fuel>=199?'The tank is full.':'You can\'t afford any diesel.');return}
+ S.fuel+=want;S.cash-=want*n.gas;S.t+=10+want/20;print('Pumped '+want+' L at $'+n.gas.toFixed(2)+'/L = '+money(want*n.gas)+'. Tank '+Math.round(S.fuel)+' L.');hud()}
+function load(){if(S.edge){print('There\'s nothing to load on the shoulder.');return}
+ const p=pickups(S.at);if(!p.length){print('There\'s nothing to pick up here.');return}
+ if(S.engine){print('They won\'t load with the engine running. Turn off the truck.');return}
+ for(const [k,label,m] of p){S.got[k]=1;S.t+=m;print('Loaded '+label+' ('+dur(m)+').','cu')}
+ print('It\'s now '+clock(S.t)+'.');updWx();hud();map();btns()}
+function unload(){if(S.edge||S.at!=='distillery'){print('You can only unload at the distillery.');return}
+ if(S.engine){print('Shut her down first.');return}
+ const g=S.got,miss=[];if(!g.grain)miss.push('rye grain');if(!g.water)miss.push('spring water');if(!g.labels)miss.push('bottle labels');if(!g.wild)miss.push(S.wild.item.toLowerCase());
+ if(miss.length){print('The distillers check the truck and shake their heads. Still missing: '+miss.join(', ')+'.','bad');return}
+ finish()}
+function finish(){
+ const mins=S.t-360,tp=Math.max(0,9000-Math.round(mins*5)),fp=Math.max(0,2000-Math.round(S.litres*6)),cp=Math.round(Math.max(0,S.cash)),pp=S.pen.reduce((a,p)=>a+p[1],0);
+ S.score=Math.max(0,tp+fp+cp-pp);S.mins=mins;
+ print('');print('The grain is milled, the spring water is in, and the still is running.','cu');print('Another batch of Spirit of York is on its way.','cu');print('');
+ print('RUN COMPLETE in '+dur(mins)+'  ·  '+clock(S.t),'hi');
+ print('  Speed .......... +'+tp.toLocaleString()+'\n  Fuel economy ... +'+fp.toLocaleString()+'  ('+Math.round(S.litres)+' L burned)\n  Cash left ...... +'+cp.toLocaleString());
+ for(const p of S.pen)print('  '+p[0]+' ... -'+p[1],'bad');
+ print('  SCORE: '+S.score.toLocaleString(),'hi');print('');
+ print('Enter your initials (3 letters):','cu');mode='initials';btns()}
+let MEM=[],SHARED=null;
+const SHEET_OK=/^https:\/\/script\.google\.com\//.test(LEADERBOARD_URL);
+async function fetchTop(){if(!SHEET_OK)return;try{const r=await fetch(LEADERBOARD_URL+'?action=top');const j=await r.json();if(j&&Array.isArray(j.top))SHARED=j.top.filter(x=>x&&typeof x.s==='number')}catch(e){}}
+fetchTop();
+function localScores(){try{return JSON.parse(localStorage.getItem(KEY))||MEM}catch(e){return MEM}}
+async function saveScore(raw){const i=(raw.toUpperCase().replace(/[^A-Z]/g,'').slice(0,3))||'???';const entry={i,s:S.score,m:Math.round(S.mins)};mode='saving';btns();
+ const l=localScores();l.push(entry);l.sort((a,b)=>b.s-a.s);MEM=l.slice(0,10);try{localStorage.setItem(KEY,JSON.stringify(MEM))}catch(e){}
+ if(SHEET_OK){print('Sending your score to the leaderboard...','dim');
+  try{const q='?action=submit&i='+encodeURIComponent(entry.i)+'&s='+entry.s+'&m='+entry.m;const r=await fetch(LEADERBOARD_URL+q);const j=await r.json();
+   if(j&&j.ok){if(Array.isArray(j.top))SHARED=j.top;print('Posted to the leaderboard.','cu')}else print('The leaderboard didn\'t take that score. Saved on this device.','dim')}
+  catch(e){print('Couldn\'t reach the leaderboard. Saved on this device.','dim')}}
+ mode='done';scores();print('Type START to drive again.','dim');btns()}
+function scores(){const shared=!!(SHEET_OK&&SHARED),l=shared?SHARED:localScores();print(shared?'LEADERBOARD  ·  best run per initials':'HIGH SCORES  ·  this device','cu');if(!l.length){print('  No runs yet. Be the first.');return}l.forEach((r,k)=>print('  '+String(k+1).padStart(2)+'. '+String(r.i||'???').slice(0,3).padEnd(4)+Number(r.s).toLocaleString().padStart(7)+'   '+dur(Number(r.m)||0),k===0?'hi':''))}
+function help(){print('COMMANDS','cu');print('  TURN ON TRUCK / TURN OFF TRUCK\n  LOOK ............ where am I, roads out\n  DRIVE 2 / DRIVE TO BARRIE\n  CONTINUE ........ keep going after a stop\n  FILL UP ......... buy diesel (engine off)\n  LOAD ............ pick up cargo here (engine off)\n  MOTEL ........... 8 hours, full rest\n  PULL OVER 3 ..... nap in the cab for 3 hours\n  RADIO ........... weather, closures, rush hour\n  STATUS .......... fuel, alertness, cash, cargo\n  UNLOAD .......... at the distillery, to finish\n  SCORES / START');print('Scoring: faster is better, burning less diesel is better, cash left counts. Crashes, tows and bad hitchhikers cost you.','dim')}
+
+function cmd(raw){
+ const c=raw.trim().toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();if(!c)return;
+ print('> '+raw.trim().toUpperCase(),'me');
+ if(busy){print('You\'re driving. Eyes on the road.');return}
+ if(mode==='initials')return saveScore(raw);
+ if(mode==='saving')return;
+ if(/^(help|h)$/.test(c)||raw.trim()==='?')return help();
+ if(/^(scores|high ?scores)$/.test(c))return scores();
+ if(/^(start|new game|restart|play)$/.test(c))return newGame();
+ if(mode!=='play'){print('Type START to begin.');return}
+ if(S.pending==='hitch'){if(/^(y|yes|pick)/.test(c))return hitch(true);if(/^(n|no|drive|keep|pass)/.test(c))return hitch(false);print('Pick them up? YES or NO');return}
+ if(S.pending==='drowsy'){if(/^(keep|continue|no|n|drive)/.test(c)){S.pending=null;print('You crack the window and push on.');return run()}if(/^(pull|sleep|nap|rest|yes|y|stop)/.test(c)){const h=parseInt((c.match(/\d+/)||[])[0]);nap(h||3);btns();return}print('PULL OVER or KEEP DRIVING?');return}
+ let m;
+ if(/^(turn (the )?(truck |engine )?on|turn on( the)?( truck| engine)?|start (the )?(truck|engine)|ignition)$/.test(c)){if(S.engine)print('It\'s already running.');else{S.engine=true;print('The diesel rattles to life.')}}
+ else if(/^(turn (the )?(truck |engine )?off|turn off( the)?( truck| engine)?|shut (it )?(off|down)|stop (the )?(truck|engine)|park)$/.test(c)){if(!S.engine)print('It\'s already off.');else{S.engine=false;print('Engine off.')}}
+ else if(/^(look|l|where|where am i|map)$/.test(c))look();
+ else if(/^(status|s|stats|inventory|i|orders|dispatch|cargo)$/.test(c))status();
+ else if(/^(radio|weather|traffic|news)/.test(c))radio();
+ else if(/^(continue|c|keep driving|keep going|go|drive)$/.test(c)){if(S.edge){if(!S.engine){print('Nothing happens. The truck isn\'t running.');}else{print('Back on '+S.edge.rd+'.');run()}}else{print('Drive where?');look()}}
+ else if((m=c.match(/^(?:drive|go|head)(?: to)? (.+)$/))||/^\d+$/.test(c)){if(S.edge){print('Finish this stretch first. Type CONTINUE.');}else{const tgt=m?m[1]:c,ex=exits(S.at);let o=null;if(/^\d+$/.test(tgt))o=ex[parseInt(tgt)-1];else o=ex.find(x=>x.to===tgt.replace(/ /g,'')||NODES[x.to].s.toLowerCase().startsWith(tgt)||NODES[x.to].n.toLowerCase().startsWith(tgt));if(o)drive(o);else{print('You can\'t get there directly from here.');look()}}}
+ else if((m=c.match(/^(?:fill(?: up)?|gas|refuel|fuel|diesel)(?: (\d+))?/)))fill(m[1]);
+ else if(/^(motel|check in|get a room|room|hotel)$/.test(c))motel();
+ else if(/^sleep$/.test(c)){if(!S.edge&&NODES[S.at].motel)motel();else nap(3)}
+ else if((m=c.match(/^(?:pull over|nap|rest|sleep(?: in cab)?)(?: (?:for )?(\d+))?/)))nap(parseInt(m[1]));
+ else if(/^(load|pick up|pickup|collect|get)/.test(c))load();
+ else if(/^(unload|distill|make|produce|deliver)/.test(c))unload();
+ else print('I DON\'T KNOW HOW TO "'+raw.trim().toUpperCase()+'". Type HELP.');
+ hud();map();btns();
+}
+
+function btns(){const b=[];
+ if(busy){}
+ else if(mode!=='play'&&mode!=='initials')b.push(['Start','start',1],['High scores','scores'],['Help','help']);
+ else if(mode==='play'){
+  if(S.pending==='hitch')b.push(['Yes','yes',1],['No','no']);
+  else if(S.pending==='drowsy')b.push(['Pull over','pull over 3',1],['Keep driving','keep driving']);
+  else if(S.edge){b.push(S.engine?['Continue','continue',1]:['Turn on truck','turn on truck',1]);b.push(['Pull over','pull over 3'],['Radio','radio'],['Status','status'])}
+  else{const n=NODES[S.at];b.push(S.engine?['Turn off truck','turn off truck']:['Turn on truck','turn on truck',1]);
+   if(pickups(S.at).length)b.push(['Load','load',1]);
+   if(S.at==='distillery'&&S.got.grain&&S.got.water&&S.got.labels&&S.got.wild)b.push(['Unload','unload',1]);
+   exits(S.at).forEach((o,k)=>b.push(['→ '+NODES[o.to].s,'drive '+(k+1)]));
+   if(n.gas)b.push(['Fill up','fill up']);if(n.motel)b.push(['Motel','motel']);
+   b.push(['Pull over','pull over 3'],['Radio','radio'],['Status','status'],['Look','look'])}}
+ $('btns').innerHTML=b.map(x=>'<button type="button" class="'+(x[2]?'go':'')+'" data-c="'+x[1]+'">'+x[0]+'</button>').join('');
+}
+
+function hud(){if(!S){$('hud').innerHTML='<div class="k" style="grid-column:1/-1">Type START or tap Start to get a dispatch sheet.</div>';return}
+ const fp=S.fuel/200*100,ap=S.alert,g=S.got;const loc=S.edge?S.edge.rd+' → '+NODES[S.edge.to].s:NODES[S.at].s;
+ $('hud').innerHTML='<div><div class="k">Clock</div><div class="v">'+clock(S.t)+'</div></div><div><div class="k">Location</div><div class="v">'+loc+'</div></div>'+
+ '<div><div class="k">Diesel '+Math.round(S.fuel)+' L</div><div class="bar'+(fp<20?' low':'')+'"><i style="width:'+fp+'%"></i></div></div>'+
+ '<div><div class="k">Alertness '+Math.round(ap)+'%</div><div class="bar'+(ap<25?' low':'')+'"><i style="width:'+ap+'%"></i></div></div>'+
+ '<div><div class="k">Cash</div><div class="v">'+money(S.cash)+'</div></div><div><div class="k">Engine</div><div class="v">'+(S.engine?'Running':'Off')+'</div></div>'+
+ '<div class="cargo">'+[['Grain',g.grain],['Water',g.water],['Labels',g.labels],[S.wild.item,g.wild]].map(c=>'<span class="chip'+(c[1]?' got':'')+'">'+(c[1]?'✓ ':'')+c[0]+'</span>').join('')+'</div>'}
+
+function staticMap(){
+ let s='<rect width="400" height="300" fill="#2d384d"/>'+
+ '<path d="M0,0 L176,0 Q166,22 140,30 Q100,40 64,38 Q28,48 0,62Z" fill="#18202e"/>'+
+ '<text x="70" y="20" fill="#4d5a73" font-size="11">Georgian Bay</text>'+
+ '<ellipse cx="272" cy="98" rx="20" ry="36" fill="#18202e"/><text x="296" y="100" fill="#4d5a73" font-size="11">Lake Simcoe</text>'+
+ '<path d="M140,300 L160,276 Q205,264 246,256 Q282,248 302,234 Q345,220 400,214 L400,300Z" fill="#18202e"/><text x="300" y="276" fill="#4d5a73" font-size="12">Lake Ontario</text>'+
+ '<path d="M0,300 L0,284 Q60,278 112,300Z" fill="#18202e"/>';
+ for(const e of EDGES){const a=NODES[e.a],b=NODES[e.b];s+='<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="'+(e.toll?'#6b7385':'#9aa0ab')+'" stroke-width="'+(e.spd>=90?2.4:1.5)+'"'+(e.toll?' stroke-dasharray="4 2"':'')+'/>'}
+ for(const [i,t] of SHIELDS){const e=EDGES[i],a=NODES[e.a],b=NODES[e.b],x=(a.x+b.x)/2,y=(a.y+b.y)/2,w=t.length*5+6;s+='<rect x="'+(x-w/2)+'" y="'+(y-6)+'" width="'+w+'" height="11" fill="#252F42" stroke="#BE835C" stroke-width=".8"/><text x="'+x+'" y="'+(y+3)+'" fill="#d9a27c" font-size="10" text-anchor="middle">'+t+'</text>'}
+ for(const k in NODES){const n=NODES[k];s+='<circle cx="'+n.x+'" cy="'+n.y+'" r="'+(k==='distillery'?4.5:3)+'" fill="'+(k==='distillery'?'#BE835C':'#C8C7C7')+'"/><text x="'+(n.x+n.lx)+'" y="'+(n.y+n.ly)+'" fill="#e6e2dc" font-size="11" text-anchor="'+n.a+'">'+n.s+'</text>'}
+ s+='<g id="dyn"></g>';$('map').innerHTML=s}
+function map(){const g=document.getElementById('dyn');if(!g)return;if(!S){g.innerHTML='';return}let s='';
+ if(S.closed>=0){const e=EDGES[S.closed],a=NODES[e.a],b=NODES[e.b];s+='<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="#e5806f" stroke-width="3" stroke-dasharray="3 3"/><text x="'+(a.x+b.x)/2+'" y="'+((a.y+b.y)/2+4)+'" fill="#e5806f" font-size="13" text-anchor="middle">✕</text>'}
+ const marks=[['brant','G',S.got.grain],['springwater','W',S.got.water],[S.labelsAt,'L',S.got.labels],[S.wild.at,'★',S.got.wild]];const seen={};
+ for(const [k,l,done] of marks){const n=NODES[k],o=(seen[k]=(seen[k]||0)+1)-1,x=n.x-6+o*13,y=n.y-24;s+='<rect x="'+x+'" y="'+y+'" width="12" height="12" fill="'+(done?'#3a4357':'#BE835C')+'" stroke="#252F42"/><text x="'+(x+6)+'" y="'+(y+10)+'" fill="'+(done?'#7f8696':'#1a2131')+'" font-size="11" text-anchor="middle">'+(done?'✓':l)+'</text>'}
+ let x,y;if(S.edge){const a=NODES[S.edge.from],b=NODES[S.edge.to],p=S.kmDone/S.edge.km;x=a.x+(b.x-a.x)*p;y=a.y+(b.y-a.y)*p}else{x=NODES[S.at].x;y=NODES[S.at].y}
+ s+='<rect class="blink" x="'+(x-5)+'" y="'+(y-5)+'" width="10" height="10" fill="#f2ece6" stroke="#BE835C" stroke-width="2"/>';g.innerHTML=s}
+
+$('f').addEventListener('submit',ev=>{ev.preventDefault();const v=$('cmd').value;$('cmd').value='';cmd(v)});
+$('btns').addEventListener('click',ev=>{const t=ev.target.closest('button');if(t)cmd(t.dataset.c)});
+staticMap();hud();btns();
+print('SPIRIT OF YORK  ·  THE ONTARIO RUN','cu');
+print('Copyright 1991 12 Trinity Software  ·  640K RAM OK','dim');print('');
+print('Rye from Brant County. Spring water from Springwater Township.\nLabels and one more thing from wherever dispatch says this time.\nGet it all back to the Distillery District before your competition does.');print('');
+print('Type START to begin, or SCORES to see the leaderboard.','hi');
+}
+</script>
+</body>
+</html>
